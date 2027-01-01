@@ -1714,6 +1714,28 @@ BC_FIXTURE_TEST_CASE(channel_http__resume__disallowed_host__bad_request, restric
     BC_REQUIRE_EQUAL(http_await(stopped), error::bad_request);
 }
 
+BC_FIXTURE_TEST_CASE(channel_http__resume__http_1_0_disallowed_host__bad_request_not_chunked, restricted_channel_fixture)
+{
+    start(http_ok);
+    send("GET /index HTTP/1.0\r\nHost: example.net\r\n\r\n");
+    const auto response = receive();
+    BC_REQUIRE_EQUAL(response.result_int(), 400u);
+    BC_REQUIRE(!response.chunked());
+    BC_REQUIRE_EQUAL(response.content_length().value(), zero);
+    BC_REQUIRE_EQUAL(http_await(stopped), error::bad_request);
+}
+
+BC_FIXTURE_TEST_CASE(channel_http__resume__http_1_0_bad_field__bad_request_not_chunked, http_channel_fixture)
+{
+    start(http_ok);
+    send("GET /index HTTP/1.0\r\nHost : example.com\r\n\r\n");
+    const auto response = receive();
+    BC_REQUIRE_EQUAL(response.result_int(), 400u);
+    BC_REQUIRE(!response.chunked());
+    BC_REQUIRE_EQUAL(response.content_length().value(), zero);
+    BC_REQUIRE_EQUAL(http_await(stopped), error::bad_field);
+}
+
 BC_FIXTURE_TEST_CASE(channel_http__resume__missing_host__bad_request, http_channel_fixture)
 {
     start(http_ok);
