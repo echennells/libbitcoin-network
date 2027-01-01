@@ -796,11 +796,18 @@ void proxy::handle_http_body(const code& ec, size_t bytes,
         return;
     }
 
-    // Message complete following an absorbed batch close, read the next.
+    // Message complete following an absorbed batch close, read the next unless
+    // a part of its response requires eof.
     const auto& body = parser_->get().body();
     if (body.contains<rpc::request>() && batch_close(body.get<rpc::request>()))
     {
         parser_.reset();
+        if (ending_)
+        {
+            stop(error::channel_dropped);
+            return;
+        }
+
         do_http_request_read(request, buffer, handler);
         return;
     }
@@ -933,6 +940,7 @@ void proxy::do_http_queue(const http::response_ptr& response,
         part.batch = parted_;
         part.changed = !parted_;
         part.opened = opened_;
+        ending_ |= response->need_eof();
         parted_ = true;
 
         // A notification is not answered, so it does not open the array.

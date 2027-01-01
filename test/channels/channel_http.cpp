@@ -1456,6 +1456,23 @@ BC_FIXTURE_TEST_CASE(channel_http__resume__invalid_batch_elements__invalid_reque
     BC_REQUIRE_EQUAL(receive().result_int(), 200u);
 }
 
+BC_FIXTURE_TEST_CASE(channel_http__resume__batch_connection_close__all_elements_and_stopped, http_channel_fixture)
+{
+    start(http_ok);
+    const std::string body{ R"([{"jsonrpc":"2.0","id":1,"params":[]},{"jsonrpc":"2.0","id":2,"params":[]},{"jsonrpc":"2.0","id":3,"params":[]}])" };
+    send("POST / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+
+    const auto response = receive();
+    BC_REQUIRE(!response.keep_alive());
+
+    const auto batch = system::json::parse(response.body()).as_array();
+    BC_REQUIRE_EQUAL(batch.size(), 3u);
+    BC_REQUIRE_EQUAL(batch.at(0).at("id").to_number<int64_t>(), 1);
+    BC_REQUIRE_EQUAL(batch.at(1).at("id").to_number<int64_t>(), 2);
+    BC_REQUIRE_EQUAL(batch.at(2).at("id").to_number<int64_t>(), 3);
+    BC_REQUIRE_EQUAL(http_await(stopped), error::channel_dropped);
+}
+
 BC_FIXTURE_TEST_CASE(channel_http__resume__batch_first_element_malformed__parse_error_array_and_stopped, http_channel_fixture)
 {
     start(http_ok);

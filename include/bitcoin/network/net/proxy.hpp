@@ -95,6 +95,9 @@ public:
     /// The proxy (socket) is stopped.
     bool stopped() const NOEXCEPT;
 
+    /// A batch is open, its response is incomplete (requires strand).
+    bool batched() const NOEXCEPT;
+
     /// The socket was accepted (vs. connected).
     bool inbound() const NOEXCEPT;
 
@@ -396,6 +399,7 @@ private:
     bool batched_{};
     bool parted_{};
     bool opened_{};
+    bool ending_{};
     bool closing_{};
 };
 
