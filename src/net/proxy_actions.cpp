@@ -386,6 +386,7 @@ void proxy::queue_close(count_handler&& complete) NOEXCEPT
     if (parser_)
     {
         const auto out = to_shared<http::response>();
+        out->version(parser_->get().version());
         out->body() = std::move(close);
         pending entry
         {
@@ -796,11 +797,18 @@ void proxy::handle_http_body(const code& ec, size_t bytes,
         return;
     }
 
-    // Message complete following an absorbed batch close, read the next.
+    // Message complete following an absorbed batch close, read the next unless
+    // a part of its response requires eof.
     const auto& body = parser_->get().body();
     if (body.contains<rpc::request>() && batch_close(body.get<rpc::request>()))
     {
         parser_.reset();
+        if (ending_)
+        {
+            stop(error::channel_dropped);
+            return;
+        }
+
         do_http_request_read(request, buffer, handler);
         return;
     }
@@ -933,6 +941,7 @@ void proxy::do_http_queue(const http::response_ptr& response,
         part.batch = parted_;
         part.changed = !parted_;
         part.opened = opened_;
+        ending_ |= response->need_eof();
         parted_ = true;
 
         // A notification is not answered, so it does not open the array.
@@ -961,7 +970,7 @@ void proxy::do_http_queue(const http::response_ptr& response,
 
 // private
 void proxy::handle_http_header_write(const code& ec, size_t bytes,
-    const rpc::response_ptr& part) NOEXCEPT
+    const rpc::response_ptr& part, bool chunked) NOEXCEPT
 {
     BC_ASSERT(stranded());
 
@@ -971,7 +980,7 @@ void proxy::handle_http_header_write(const code& ec, size_t bytes,
         return;
     }
 
-    socket_->rpc_write_chunk(std::move(*part),
+    socket_->rpc_write_chunk(std::move(*part), chunked,
         metered(std::bind(&proxy::handle_write,
             shared_from_this(), _1, _2)));
 }
@@ -982,14 +991,16 @@ void proxy::do_http_write(const http::response_ptr& response,
 {
     BC_ASSERT(stranded());
 
-    // A stamped batch part is chunked, the first following the header.
+    // A stamped batch part is chunked, the first following the header. Http 1.0
+    // does not define chunking, so its batch is delimited by eof.
     auto& body = response->body();
     if (!socket_->websocket() && body.contains<rpc::response>())
     {
         auto& part = body.get<rpc::response>();
+        const auto chunked = response->version() >= http::version_1_1;
         if (part.batch)
         {
-            socket_->rpc_write_chunk(std::move(part),
+            socket_->rpc_write_chunk(std::move(part), chunked,
                 metered(std::bind(&proxy::handle_write,
                     shared_from_this(), _1, _2)));
             return;
@@ -999,10 +1010,10 @@ void proxy::do_http_write(const http::response_ptr& response,
         {
             const auto out = move_shared(std::move(part));
             response->body() = http::empty_value{};
-            response->chunked(true);
+            response->chunked(chunked);
             socket_->http_write_header(std::move(*response),
                 metered(std::bind(&proxy::handle_http_header_write,
-                    shared_from_this(), _1, _2, out)));
+                    shared_from_this(), _1, _2, out, chunked)));
             return;
         }
     }

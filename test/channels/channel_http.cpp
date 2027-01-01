@@ -510,7 +510,7 @@ BC_FIXTURE_TEST_CASE(socket__rpc_write_chunk__batch_parts__chunked_json_array, h
     open.changed = true;
     open.message = { .jsonrpc = rpc::version::v2, .id = rpc::code_t{ 1 }, .result = rpc::value_t{ rpc::string_t{ "a" } } };
     const auto first = http_make_promise();
-    server->rpc_write_chunk(std::move(open), http_complete(first));
+    server->rpc_write_chunk(std::move(open), true, http_complete(first));
     BC_REQUIRE_EQUAL(http_await(first), error::success);
 
     rpc::response close{};
@@ -518,7 +518,7 @@ BC_FIXTURE_TEST_CASE(socket__rpc_write_chunk__batch_parts__chunked_json_array, h
     close.changed = true;
     close.opened = true;
     const auto last = http_make_promise();
-    server->rpc_write_chunk(std::move(close), http_complete(last));
+    server->rpc_write_chunk(std::move(close), true, http_complete(last));
     BC_REQUIRE_EQUAL(http_await(last), error::success);
 
     const auto received = receive();
@@ -547,7 +547,7 @@ BC_FIXTURE_TEST_CASE(socket__rpc_write_chunk__peer_closed__failure, http_loopbac
     part.changed = true;
     part.message = { .jsonrpc = rpc::version::v2, .id = rpc::code_t{ 1 }, .result = rpc::value_t{ rpc::string_t(16 * megabyte, 'x') } };
     const auto result = http_make_promise();
-    server->rpc_write_chunk(std::move(part), http_complete(result));
+    server->rpc_write_chunk(std::move(part), true, http_complete(result));
     BC_REQUIRE(http_await(result));
 }
 
@@ -630,7 +630,7 @@ BC_FIXTURE_TEST_CASE(socket__rpc_write_chunk__websocket__operation_failed, http_
 {
     upgrade();
     const auto result = http_make_promise();
-    server->rpc_write_chunk(rpc::response{}, http_complete(result));
+    server->rpc_write_chunk(rpc::response{}, true, http_complete(result));
     BC_REQUIRE_EQUAL(http_await(result), error::operation_failed);
 }
 
@@ -1454,6 +1454,39 @@ BC_FIXTURE_TEST_CASE(channel_http__resume__invalid_batch_elements__invalid_reque
 
     send(http_get_request);
     BC_REQUIRE_EQUAL(receive().result_int(), 200u);
+}
+
+BC_FIXTURE_TEST_CASE(channel_http__resume__batch_connection_close__all_elements_and_stopped, http_channel_fixture)
+{
+    start(http_ok);
+    const std::string body{ R"([{"jsonrpc":"2.0","id":1,"params":[]},{"jsonrpc":"2.0","id":2,"params":[]},{"jsonrpc":"2.0","id":3,"params":[]}])" };
+    send("POST / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+
+    const auto response = receive();
+    BC_REQUIRE(!response.keep_alive());
+
+    const auto batch = system::json::parse(response.body()).as_array();
+    BC_REQUIRE_EQUAL(batch.size(), 3u);
+    BC_REQUIRE_EQUAL(batch.at(0).at("id").to_number<int64_t>(), 1);
+    BC_REQUIRE_EQUAL(batch.at(1).at("id").to_number<int64_t>(), 2);
+    BC_REQUIRE_EQUAL(batch.at(2).at("id").to_number<int64_t>(), 3);
+    BC_REQUIRE_EQUAL(http_await(stopped), error::channel_dropped);
+}
+
+BC_FIXTURE_TEST_CASE(channel_http__resume__http_1_0_batch__all_elements_not_chunked_and_stopped, http_channel_fixture)
+{
+    start(http_ok);
+    const std::string body{ R"([{"jsonrpc":"2.0","id":1,"params":[]},{"jsonrpc":"2.0","id":2,"params":[]}])" };
+    send("POST / HTTP/1.0\r\nHost: example.com\r\nContent-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+
+    const auto response = receive();
+    BC_REQUIRE(!response.chunked());
+
+    const auto batch = system::json::parse(response.body()).as_array();
+    BC_REQUIRE_EQUAL(batch.size(), 2u);
+    BC_REQUIRE_EQUAL(batch.at(0).at("id").to_number<int64_t>(), 1);
+    BC_REQUIRE_EQUAL(batch.at(1).at("id").to_number<int64_t>(), 2);
+    BC_REQUIRE_EQUAL(http_await(stopped), error::channel_dropped);
 }
 
 BC_FIXTURE_TEST_CASE(channel_http__resume__batch_first_element_malformed__parse_error_array_and_stopped, http_channel_fixture)

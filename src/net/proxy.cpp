@@ -276,6 +276,12 @@ bool proxy::stopped() const NOEXCEPT
     return socket_->stopped();
 }
 
+bool proxy::batched() const NOEXCEPT
+{
+    BC_ASSERT(stranded());
+    return batched_;
+}
+
 bool proxy::inbound() const NOEXCEPT
 {
     return socket_->inbound();

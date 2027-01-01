@@ -273,8 +273,8 @@ public:
         count_handler&& handler) NOEXCEPT;
 
     /// Write rpc response part to socket as http chunk data, terminating
-    /// chunked body when part closes its batch.
-    virtual void rpc_write_chunk(rpc::response&& response,
+    /// chunked body when part closes its batch (unframed if not chunked).
+    virtual void rpc_write_chunk(rpc::response&& response, bool chunked,
         count_handler&& handler) NOEXCEPT;
 
     /// Properties.
@@ -466,8 +466,9 @@ private:
         typedef std::shared_ptr<chunk_state> ptr;
         using out_buffer = http::body::writer::out_buffer;
 
-        chunk_state(http::response&& response) NOEXCEPT
-          : value{ std::move(response) }, writer{ value.base(), value.body() }
+        chunk_state(http::response&& response, bool chunked) NOEXCEPT
+          : chunked{ chunked }, value{ std::move(response) },
+            writer{ value.base(), value.body() }
         {
         }
 
@@ -480,6 +481,7 @@ private:
         }
 
         bool more{ true };
+        const bool chunked;
         http::response value;
         http::body::writer writer;
         std::string prefix{};

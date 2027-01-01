@@ -558,7 +558,7 @@ void socket::handle_http_write_header(const code& ec, size_t size,
     handler(ec, size);
 }
 
-void socket::rpc_write_chunk(rpc::response&& response,
+void socket::rpc_write_chunk(rpc::response&& response, bool chunked,
     count_handler&& handler) NOEXCEPT
 {
     http::response wrapper{};
@@ -566,7 +566,7 @@ void socket::rpc_write_chunk(rpc::response&& response,
     assign_buffer(wrapper.body());
 
     code ec{};
-    const auto out = emplace_shared<chunk_state>(std::move(wrapper));
+    const auto out = emplace_shared<chunk_state>(std::move(wrapper), chunked);
     out->writer.init(ec);
 
     io::dispatch(strand_,
@@ -607,13 +607,20 @@ void socket::do_chunk_write(code ec, size_t total,
     const auto& data = buffer.value().first;
 
     // Frame the part buffer as http chunk data (chunk_state lifetime).
-    out->prefix = http::chunk_header(data.size());
-    out->buffers =
+    if (out->chunked)
     {
-        io::const_buffer{ out->prefix.data(), out->prefix.size() },
-        data,
-        io::const_buffer{ http::chunk_end.data(), http::chunk_end.size() }
-    };
+        out->prefix = http::chunk_header(data.size());
+        out->buffers =
+        {
+            io::const_buffer{ out->prefix.data(), out->prefix.size() },
+            data,
+            io::const_buffer{ http::chunk_end.data(), http::chunk_end.size() }
+        };
+    }
+    else
+    {
+        out->buffers = { data };
+    }
 
     transmit(out->buffers, !out->more && !out->last(),
         std::bind(&socket::handle_chunk_write,
@@ -652,7 +659,7 @@ void socket::handle_chunk_write(const code& ec, size_t size,
     reclaim_buffer();
 
     // Only the batch close part terminates the chunked body.
-    if (!out->last())
+    if (!out->last() || !out->chunked)
     {
         handler(error::success, total);
         return;

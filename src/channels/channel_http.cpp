@@ -391,7 +391,9 @@ void channel_http::send(response&& response, result_handler&& handler) NOEXCEPT
     BC_ASSERT(stranded());
 
     std::string message{ LOG_ONLY(log_message(response)) };
-    const auto eof = response.need_eof();
+
+    // A batch part does not complete its response (proxy stops upon close).
+    const auto eof = !batched() && response.need_eof();
 
     write(std::move(response),
         std::bind(&channel_http::handle_send,
