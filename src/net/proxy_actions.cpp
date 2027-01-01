@@ -386,6 +386,7 @@ void proxy::queue_close(count_handler&& complete) NOEXCEPT
     if (parser_)
     {
         const auto out = to_shared<http::response>();
+        out->version(parser_->get().version());
         out->body() = std::move(close);
         pending entry
         {
@@ -969,7 +970,7 @@ void proxy::do_http_queue(const http::response_ptr& response,
 
 // private
 void proxy::handle_http_header_write(const code& ec, size_t bytes,
-    const rpc::response_ptr& part) NOEXCEPT
+    const rpc::response_ptr& part, bool chunked) NOEXCEPT
 {
     BC_ASSERT(stranded());
 
@@ -979,7 +980,7 @@ void proxy::handle_http_header_write(const code& ec, size_t bytes,
         return;
     }
 
-    socket_->rpc_write_chunk(std::move(*part),
+    socket_->rpc_write_chunk(std::move(*part), chunked,
         metered(std::bind(&proxy::handle_write,
             shared_from_this(), _1, _2)));
 }
@@ -990,14 +991,16 @@ void proxy::do_http_write(const http::response_ptr& response,
 {
     BC_ASSERT(stranded());
 
-    // A stamped batch part is chunked, the first following the header.
+    // A stamped batch part is chunked, the first following the header. Http 1.0
+    // does not define chunking, so its batch is delimited by eof.
     auto& body = response->body();
     if (!socket_->websocket() && body.contains<rpc::response>())
     {
         auto& part = body.get<rpc::response>();
+        const auto chunked = response->version() >= http::version_1_1;
         if (part.batch)
         {
-            socket_->rpc_write_chunk(std::move(part),
+            socket_->rpc_write_chunk(std::move(part), chunked,
                 metered(std::bind(&proxy::handle_write,
                     shared_from_this(), _1, _2)));
             return;
@@ -1007,10 +1010,10 @@ void proxy::do_http_write(const http::response_ptr& response,
         {
             const auto out = move_shared(std::move(part));
             response->body() = http::empty_value{};
-            response->chunked(true);
+            response->chunked(chunked);
             socket_->http_write_header(std::move(*response),
                 metered(std::bind(&proxy::handle_http_header_write,
-                    shared_from_this(), _1, _2, out)));
+                    shared_from_this(), _1, _2, out, chunked)));
             return;
         }
     }

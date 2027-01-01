@@ -355,7 +355,7 @@ private:
         const ref<http::request>& request, const ref<http::flat_buffer>& buffer,
         const count_handler& handler) NOEXCEPT;
     void handle_http_header_write(const code& ec, size_t bytes,
-        const rpc::response_ptr& part) NOEXCEPT;
+        const rpc::response_ptr& part, bool chunked) NOEXCEPT;
 
     // Implement chunked write with result handler.
     void write() NOEXCEPT;
