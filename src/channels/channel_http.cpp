@@ -577,13 +577,13 @@ void channel_http::unauthorized(const request& request) NOEXCEPT
 }
 
 // private
-// Closes channel.
+// Closes channel, not chunked as request may be http 1.0.
 void channel_http::send_status(status result, const code& reason) NOEXCEPT
 {
     BC_ASSERT(stranded());
     response out{ result, version_1_1 };
     out.keep_alive(false);
-    out.prepare_payload();
+    out.content_length(zero);
     send(std::move(out),
         std::bind(&channel_http::handle_rejected,
             shared_from_base<channel_http>(), _1, reason));
